@@ -32,6 +32,18 @@ test("dashboard requires a session and never places the password in HTML", async
     assert.equal((await analytics(new Request(base+"/analytics/login",{method:"POST",headers:{Origin:"https://evil.example"},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!})}))).status,403);
   } finally { restore(); }
 });
+test("login accepts the public site origin behind Netlify routing", async () => {
+  configure();
+  try {
+    const routedUrl = "https://nightskyearth.netlify.app/analytics/login";
+    const wrong = await analytics(new Request(routedUrl,{method:"POST",headers:{Origin:base},body:new URLSearchParams({password:"wrong"})}));
+    assert.equal(wrong.status,401);
+    const fallback = await analytics(new Request(routedUrl,{method:"POST",headers:{"Sec-Fetch-Site":"same-origin"},body:new URLSearchParams({password:"wrong"})}));
+    assert.equal(fallback.status,401);
+    const hostile = await analytics(new Request(routedUrl,{method:"POST",headers:{Origin:"https://evil.example","Sec-Fetch-Site":"same-origin"},body:new URLSearchParams({password:"wrong"})}));
+    assert.equal(hostile.status,403);
+  } finally { restore(); }
+});
 test("login, summary proxy, and logout enforce independent boundaries", async () => {
   configure();
   const originalFetch = globalThis.fetch;
