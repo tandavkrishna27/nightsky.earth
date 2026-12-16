@@ -115,7 +115,7 @@ test("Vite env-file listing requires setup verification before bundling", () => 
   const env = loadEnv("fixture", resolve("tests/fixtures/env"), "VITE_");
   const listing = resolveBuildListing(env, {});
   assert.equal(listing.published, true);
-  assert.ok(releaseBlockers(approved, listing).includes("Verified setup"));
+  assert.ok(releaseBlockers({ ...approved, setupVerifiedAt: null }, listing).includes("Verified setup"));
   assert.deepEqual(
     releaseBlockers({ ...approved, setupVerifiedAt: "2026-10-16" }, listing),
     [],
