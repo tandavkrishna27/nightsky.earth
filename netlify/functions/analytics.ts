@@ -52,7 +52,9 @@ function hasSession(request: Request, key: string, now: number) {
 }
 function safeOrigin(request: Request) {
   const origin = request.headers.get("origin");
-  return origin === new URL(request.url).origin;
+  const siteOrigin = new URL(request.url).origin;
+  if (origin) return origin === siteOrigin || origin === "https://nightsky.earth";
+  return request.headers.get("sec-fetch-site") === "same-origin";
 }
 function shell(inner: string, showSignOut = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>NightSky analytics</title><style>
