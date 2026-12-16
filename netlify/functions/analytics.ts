@@ -73,7 +73,13 @@ export default async function analytics(request: Request): Promise<Response> {
   const path = url.pathname;
   const now = Date.now();
   if (path === "/analytics/login" && request.method === "POST") {
-    if (!safeOrigin(request) || request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded" || Number(request.headers.get("content-length") || 0) > 1024) return reply("Forbidden.", 403);
+    const originOk = safeOrigin(request);
+    const typeOk = request.headers.get("content-type")?.split(";")[0] === "application/x-www-form-urlencoded";
+    const sizeOk = Number(request.headers.get("content-length") || 0) <= 1024;
+    if (!originOk || !typeOk || !sizeOk) {
+      console.warn("analytics_login_rejected", { originOk, typeOk, sizeOk });
+      return reply("Forbidden.", 403);
+    }
     let candidate = "";
     try {
       const form = new URLSearchParams(await readBounded(request, 1024));
