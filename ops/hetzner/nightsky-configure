@@ -34,12 +34,14 @@ OPTIONAL = {
     'NIGHTSKY_PUBLICUNIVERSE_SCOPE',
     'NIGHTSKY_ASTRONOMY_API_APP_ID', 'NIGHTSKY_ASTRONOMY_API_APP_SECRET',
     'NIGHTSKY_NASA_API_KEY',
+    'NIGHTSKY_ANALYTICS_READ_TOKEN',
 }
 STATE_PATHS = {
     'NIGHTSKY_QUOTA_STATE_PATH': '/state/provider-quota.json',
     'NIGHTSKY_LIGHT_POLLUTION_QUOTA_STATE_PATH': '/state/light-pollution-quota.json',
     'NIGHTSKY_SKY_QUOTA_STATE_PATH': '/state/sky-quota.json',
     'NIGHTSKY_PUBLICUNIVERSE_QUOTA_STATE_PATH': '/state/public-universe-quota.json',
+    'NIGHTSKY_ANALYTICS_STATE_PATH': '/state/analytics-aggregate.json',
 }
 
 
@@ -87,6 +89,12 @@ def validate(data):
     admitted_sky = entries.get('NIGHTSKY_SKY_ADMITTED_PROVIDERS', '').split(',')
     if 'publicuniverse' in admitted_sky and (entries.get('NIGHTSKY_PUBLICUNIVERSE_SCOPE') != 'starter-only' or 'NIGHTSKY_PUBLICUNIVERSE_QUOTA_STATE_PATH' not in entries):
         raise ValueError('Public Universe requires restricted scope and dedicated quota state')
+    analytics_path = 'NIGHTSKY_ANALYTICS_STATE_PATH' in entries
+    analytics_token = entries.get('NIGHTSKY_ANALYTICS_READ_TOKEN')
+    if analytics_path != bool(analytics_token):
+        raise ValueError('analytics state and token must be paired')
+    if analytics_token and not re.fullmatch(r'[A-Za-z0-9_-]{43,128}', analytics_token):
+        raise ValueError('invalid analytics token')
     return entries
 
 

@@ -9,7 +9,7 @@ import re
 import sys
 
 
-def compose(base: str, weatherapi_key: str, openweather_key: str = "", openweather_admit: bool = False, public_universe_admit: bool = False) -> str:
+def compose(base: str, weatherapi_key: str, openweather_key: str = "", openweather_admit: bool = False, public_universe_admit: bool = False, analytics_token: str = "", analytics_admit: bool = False) -> str:
     if not base or "\r" in base or "\0" in base:
         raise ValueError("invalid base configuration")
     if not weatherapi_key:
@@ -52,6 +52,10 @@ def compose(base: str, weatherapi_key: str, openweather_key: str = "", openweath
         "NIGHTSKY_PUBLICUNIVERSE_SCOPE", "NIGHTSKY_PUBLICUNIVERSE_QUOTA_STATE_PATH",
     )):
         raise ValueError("Public Universe base configuration must remain unselected")
+    if any(name in entries for name in ("NIGHTSKY_ANALYTICS_STATE_PATH", "NIGHTSKY_ANALYTICS_READ_TOKEN")):
+        raise ValueError("analytics settings must be added by the reviewed composer")
+    if analytics_admit and not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", analytics_token):
+        raise ValueError("invalid analytics machine token")
 
     for name, value in (
         ("NIGHTSKY_WEATHER_PROVIDERS", "met,weatherapi" + (",openweather" if openweather_admit else "")),
@@ -73,6 +77,11 @@ def compose(base: str, weatherapi_key: str, openweather_key: str = "", openweath
             "NIGHTSKY_PUBLICUNIVERSE_SCOPE=starter-only",
             "NIGHTSKY_PUBLICUNIVERSE_QUOTA_STATE_PATH=/state/public-universe-quota.json",
         ))
+    if analytics_admit:
+        lines.extend((
+            "NIGHTSKY_ANALYTICS_STATE_PATH=/state/analytics-aggregate.json",
+            f"NIGHTSKY_ANALYTICS_READ_TOKEN={analytics_token}",
+        ))
     return "\n".join(lines)
 
 
@@ -84,6 +93,8 @@ if __name__ == "__main__":
             os.environ.get("NIGHTSKY_OPENWEATHER_KEY", ""),
             os.environ.get("NIGHTSKY_OPENWEATHER_ADMIT", "") == "yes",
             os.environ.get("NIGHTSKY_PUBLICUNIVERSE_ADMIT", "") == "yes",
+            os.environ.get("NIGHTSKY_ANALYTICS_READ_TOKEN", ""),
+            os.environ.get("NIGHTSKY_ANALYTICS_ADMIT", "") == "yes",
         )
         sys.stdout.write(result)
     except Exception:

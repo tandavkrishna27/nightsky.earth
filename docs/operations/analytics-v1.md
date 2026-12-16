@@ -27,10 +27,21 @@ usage record.
 
 ## Before release
 
-The existing Hetzner GitHub Actions configuration, runtime guard, production
-configuration composer, and nginx template have not been changed on this
-branch. They must be reviewed and updated before this endpoint can be reached
-from Netlify. Initialize the state file without overwriting existing data,
-use a separate token, update privacy wording before collection starts, and
-verify the direct endpoint denies unauthenticated access. Do not deploy this
-prototype as a completed analytics release.
+The GitHub Actions configuration, runtime guard and production composer now
+support an opt-in `NIGHTSKY_ANALYTICS_ADMIT=yes` with a separate protected
+`NIGHTSKY_ANALYTICS_READ_TOKEN`. With the switch absent, deployments keep
+collection off. The production nginx template already proxies all paths to
+the MCP service and needs no new location.
+
+The reviewed image includes `ops/hetzner/initialize-analytics-state.mjs`.
+After deploying the image with analytics off, an operator can run it once
+inside the production container as UID 10001. It refuses an unexpected
+directory and will not overwrite an existing file. Inspect its owner, mode,
+schema and zero counts before turning on admission. The separate
+`nightsky-configure` host helper must also be installed at the reviewed hash
+before any production configuration with the new fields is submitted.
+
+Publish the privacy wording before collection starts, then verify direct
+endpoint authentication, no provider or quota side effects, and the website
+proxy in a Netlify preview. This branch has not been deployed and is not a
+completed analytics release.

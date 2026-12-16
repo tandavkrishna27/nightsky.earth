@@ -21,3 +21,10 @@ test('production guard requires private persistent paths and exact origin',()=>{
  for(const extra of [{NIGHTSKY_QUOTA_STATE_PATH:'/tmp/quota'},{NIGHTSKY_QUOTA_STATE_PATH:'/state/../tmp/quota'},{NIGHTSKY_MCP_ALLOWED_HOSTS:'evil.example'},{NIGHTSKY_SKY_QUOTA_STATE_PATH:'/state/same',NIGHTSKY_QUOTA_STATE_PATH:'/state/same'}]) assert.notEqual(run({...base,...extra}).status,0);
  const r=run({...base,NIGHTSKY_DEPLOYMENT_ENV:'staging'});assert.notEqual(r.status,0);
 });
+test('analytics production state and machine token are paired, and staging rejects both',()=>{
+ const base={NIGHTSKY_DEPLOYMENT_ENV:'production',NIGHTSKY_MCP_ALLOWED_HOSTS:'mcp.nightsky.earth,localhost,127.0.0.1',NIGHTSKY_MCP_TRUSTED_PROXIES:'172.30.80.1'};
+ const pair={NIGHTSKY_ANALYTICS_STATE_PATH:'/state/analytics-aggregate.json',NIGHTSKY_ANALYTICS_READ_TOKEN:'A'.repeat(43)};
+ assert.equal(run({...base,...pair},"console.log('valid production analytics')").status,0);
+ for(const partial of [{NIGHTSKY_ANALYTICS_STATE_PATH:pair.NIGHTSKY_ANALYTICS_STATE_PATH},{NIGHTSKY_ANALYTICS_READ_TOKEN:pair.NIGHTSKY_ANALYTICS_READ_TOKEN},{...pair,NIGHTSKY_ANALYTICS_STATE_PATH:'/tmp/analytics.json'},{...pair,NIGHTSKY_ANALYTICS_READ_TOKEN:'short'}]) assert.notEqual(run({...base,...partial}).status,0);
+ assert.notEqual(run(pair).status,0);
+});
