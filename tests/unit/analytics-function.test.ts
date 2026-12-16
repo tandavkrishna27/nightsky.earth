@@ -20,6 +20,16 @@ function restore() {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
 }
+async function csrfFixture() {
+  const page = await analytics(new Request(base+"/analytics/"));
+  const html = await page.text();
+  const token = /name="csrf" value="([^"]+)"/.exec(html)?.[1];
+  const cookie = page.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(token);
+  assert.ok(cookie);
+  assert.match(page.headers.get("set-cookie")!,/HttpOnly; Secure; SameSite=Strict/);
+  return {token,cookie};
+}
 test("dashboard requires a session and never places the password in HTML", async () => {
   configure();
   try {
@@ -32,25 +42,27 @@ test("dashboard requires a session and never places the password in HTML", async
     assert.equal((await analytics(new Request(base+"/analytics/login",{method:"POST",headers:{Origin:"https://evil.example"},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!})}))).status,403);
   } finally { restore(); }
 });
-test("login accepts the public site origin behind Netlify routing", async () => {
+test("signed form token blocks forged and cross-site login posts", async () => {
   configure();
   try {
+    const {token,cookie} = await csrfFixture();
     const routedUrl = "https://nightskyearth.netlify.app/analytics/login";
-    const wrong = await analytics(new Request(routedUrl,{method:"POST",headers:{Origin:base},body:new URLSearchParams({password:"wrong"})}));
+    const wrong = await analytics(new Request(routedUrl,{method:"POST",headers:{Cookie:cookie},body:new URLSearchParams({password:"wrong",csrf:token})}));
     assert.equal(wrong.status,401);
-    const fallback = await analytics(new Request(routedUrl,{method:"POST",headers:{"Sec-Fetch-Site":"same-origin"},body:new URLSearchParams({password:"wrong"})}));
-    assert.equal(fallback.status,401);
-    const hostile = await analytics(new Request(routedUrl,{method:"POST",headers:{Origin:"https://evil.example","Sec-Fetch-Site":"same-origin"},body:new URLSearchParams({password:"wrong"})}));
-    assert.equal(hostile.status,403);
+    const missingCookie = await analytics(new Request(routedUrl,{method:"POST",body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!,csrf:token})}));
+    assert.equal(missingCookie.status,403);
+    const forged = await analytics(new Request(routedUrl,{method:"POST",headers:{Cookie:cookie},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!,csrf:"forged"})}));
+    assert.equal(forged.status,403);
   } finally { restore(); }
 });
 test("login, summary proxy, and logout enforce independent boundaries", async () => {
   configure();
   const originalFetch = globalThis.fetch;
   try {
-    const wrong = await analytics(new Request(base+"/analytics/login",{method:"POST",headers:{Origin:base},body:new URLSearchParams({password:"wrong"})}));
+    const {token, cookie:csrfCookie} = await csrfFixture();
+    const wrong = await analytics(new Request(base+"/analytics/login",{method:"POST",headers:{Cookie:csrfCookie},body:new URLSearchParams({password:"wrong",csrf:token})}));
     assert.equal(wrong.status,401);
-    const login = await analytics(new Request(base+"/analytics/login",{method:"POST",headers:{Origin:base},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!})}));
+    const login = await analytics(new Request(base+"/analytics/login",{method:"POST",headers:{Cookie:csrfCookie},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!,csrf:token})}));
     assert.equal(login.status,303);
     const cookie = login.headers.get("set-cookie")?.split(";")[0];
     assert.ok(cookie);
@@ -65,7 +77,7 @@ test("login, summary proxy, and logout enforce independent boundaries", async ()
     assert.equal(body.toolCalls,2);
     assert.equal(body.unexpected,undefined);
     assert.equal(data.headers.get("cache-control"),"no-store, max-age=0");
-    const logout = await analytics(new Request(base+"/analytics/logout",{method:"POST",headers:{Origin:base,Cookie:cookie}}));
+    const logout = await analytics(new Request(base+"/analytics/logout",{method:"POST",headers:{Cookie:cookie}}));
     assert.equal(logout.status,303);
     assert.match(logout.headers.get("set-cookie")!,/Max-Age=0/);
   } finally { globalThis.fetch=originalFetch; restore(); }
@@ -76,7 +88,8 @@ test("missing configuration and malformed upstream fail closed", async () => {
   configure();
   const originalFetch = globalThis.fetch;
   try {
-    const login = await analytics(new Request(base+"/analytics/login",{method:"POST",headers:{Origin:base},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!})}));
+    const {token, cookie:csrfCookie} = await csrfFixture();
+    const login = await analytics(new Request(base+"/analytics/login",{method:"POST",headers:{Cookie:csrfCookie},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!,csrf:token})}));
     const cookie = login.headers.get("set-cookie")?.split(";")[0];
     assert.ok(cookie);
     assert.equal((await analytics(new Request(base+"/analytics/data",{headers:{Cookie:cookie.slice(0,-1)+"X"}}))).status,401);
