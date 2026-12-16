@@ -24,7 +24,9 @@ request origin. The data endpoint independently checks the signed session.
 
 The first dashboard shows recorded calls, completed plan transport calls,
 handler errors, and fixed tool-name totals. It does not report unique users,
-installs, providers, or exact counts after a process crash. It remains
-unlisted in the public sitemap. Production deployment requires the separate
-server rollout, privacy update, preview-domain authentication check, and a
-live check that Netlify's custom function path shadows the SPA fallback.
+installs, provider quota consumption, or website GA4 activity. It remains
+unlisted in the public sitemap. The privacy draft now describes the optional
+aggregate and private session cookie. Publish that wording before enabling
+collection. Production deployment still requires the separate server rollout,
+preview-domain authentication check, and a live check that Netlify's custom
+function path shadows the SPA fallback.
