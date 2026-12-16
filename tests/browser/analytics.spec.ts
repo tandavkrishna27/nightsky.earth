@@ -21,7 +21,12 @@ test("authenticated dashboard renders bounded synthetic totals on desktop", asyn
   process.env.NIGHTSKY_ANALYTICS_SESSION_KEY = "local-test-session-key-of-sufficient-length";
   process.env.NIGHTSKY_ANALYTICS_READ_TOKEN = "local-test-machine-token-of-sufficient-length";
   process.env.NIGHTSKY_ANALYTICS_SUMMARY_URL = "https://mcp.nightsky.earth/internal/analytics/v1";
-  const login = await analytics(new Request("https://nightsky.earth/analytics/login",{method:"POST",headers:{Origin:"https://nightsky.earth"},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD})}));
+  const loginPage = await analytics(new Request("https://nightsky.earth/analytics/"));
+  const csrf = /name="csrf" value="([^"]+)"/.exec(await loginPage.text())?.[1];
+  const csrfCookie = loginPage.headers.get("set-cookie")?.split(";")[0];
+  expect(csrf).toBeTruthy();
+  expect(csrfCookie).toBeTruthy();
+  const login = await analytics(new Request("https://nightsky.earth/analytics/login",{method:"POST",headers:{Cookie:csrfCookie!},body:new URLSearchParams({password:process.env.NIGHTSKY_ANALYTICS_PASSWORD!,csrf:csrf!})}));
   const cookie = login.headers.get("set-cookie")?.split(";")[0];
   expect(cookie).toBeTruthy();
   const dashboard = await analytics(new Request("https://nightsky.earth/analytics/",{headers:{Cookie:cookie!}}));
