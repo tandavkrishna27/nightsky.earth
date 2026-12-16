@@ -78,7 +78,7 @@ export default async function analytics(request: Request): Promise<Response> {
     const sizeOk = Number(request.headers.get("content-length") || 0) <= 1024;
     if (!originOk || !typeOk || !sizeOk) {
       console.warn("analytics_login_rejected", { originOk, typeOk, sizeOk });
-      return reply("Forbidden.", 403);
+      return reply(`Forbidden: ${!originOk ? "origin" : !typeOk ? "encoding" : "size"}.`, 403);
     }
     let candidate = "";
     try {
