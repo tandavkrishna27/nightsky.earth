@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const COOKIE = "nightsky_analytics_session";
+const CSRF_COOKIE = "nightsky_analytics_csrf";
 const SESSION_MS = 8 * 60 * 60 * 1000;
 const MAX_UPSTREAM_BYTES = 64 * 1024;
 const SECURITY_HEADERS = {
@@ -50,17 +51,27 @@ function hasSession(request: Request, key: string, now: number) {
   if (!Number.isSafeInteger(expiry) || expiry <= now || expiry > now + SESSION_MS) return false;
   return equal(signature(`${match[1]}.${match[2]}`, key), match[3]);
 }
-function safeOrigin(request: Request) {
-  const origin = request.headers.get("origin");
-  const siteOrigin = new URL(request.url).origin;
-  if (origin) return origin === siteOrigin || origin === "https://nightsky.earth";
-  return request.headers.get("sec-fetch-site") === "same-origin";
+function csrfToken(key: string, now: number) {
+  const payload = `${now + SESSION_MS}.${randomBytes(12).toString("base64url")}`;
+  return `${payload}.${signature(payload, key)}`;
+}
+function csrfCookie(token: string) {
+  return `${CSRF_COOKIE}=${token}; Path=/analytics; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_MS / 1000}`;
+}
+function hasCsrf(request: Request, token: string, key: string, now: number) {
+  const raw = request.headers.get("cookie")?.split(";").map(part => part.trim()).find(part => part.startsWith(`${CSRF_COOKIE}=`))?.slice(CSRF_COOKIE.length + 1);
+  if (!raw || raw.length > 200 || !equal(raw, token)) return false;
+  const match = /^(\d{13})\.([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]{43})$/.exec(raw);
+  if (!match) return false;
+  const expiry = Number(match[1]);
+  if (!Number.isSafeInteger(expiry) || expiry <= now || expiry > now + SESSION_MS) return false;
+  return equal(signature(`${match[1]}.${match[2]}`, key), match[3]);
 }
 function shell(inner: string, showSignOut = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>NightSky analytics</title><style>
   :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 20% 5%,#223650,#090f19 55%);color:#f5f4ec}main{max-width:900px;margin:auto;padding:clamp(24px,6vw,64px)}header{display:flex;align-items:center;justify-content:space-between;gap:16px}a{color:#d9bc7e}.eyebrow{color:#c4ad7e;letter-spacing:.16em;text-transform:uppercase;font-size:.7rem}h1{font-family:Georgia,serif;font-weight:400;font-size:clamp(2rem,5vw,3.6rem);margin:.4em 0}.muted{color:#bac4d2;line-height:1.55}.card{background:#111c2c;border:1px solid #4a5570;border-radius:18px;padding:24px;margin-top:22px}label{display:block;margin-bottom:10px}input{width:100%;padding:14px;border-radius:9px;border:1px solid #8b95a7;background:#080f19;color:white;font-size:1rem}button{background:#c9ae79;color:#101722;border:0;border-radius:9px;padding:13px 20px;font-weight:700;cursor:pointer;margin-top:14px}button:focus-visible,input:focus-visible{outline:3px solid #e7d29e;outline-offset:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}.metric{font-size:2rem;display:block;margin-top:10px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #39465a}form.inline button{margin:0;background:transparent;color:#d9bc7e;border:1px solid #83765b}</style></head><body><main><header><span class="eyebrow">NIGHTSKY.EARTH · PRIVATE</span>${showSignOut ? '<form class="inline" action="/analytics/logout" method="post"><button type="submit">Sign out</button></form>' : ''}</header>${inner}</main></body></html>`;
 }
-const login = (message = "") => shell(`<h1>Plugin analytics</h1><p class="muted">Enter your private dashboard password.</p><section class="card"><form action="/analytics/login" method="post"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256"><button type="submit">Open dashboard</button></form>${message ? `<p role="alert">${message}</p>` : ""}</section>`);
+const login = (token: string, message = "") => shell(`<h1>Plugin analytics</h1><p class="muted">Enter your private dashboard password.</p><section class="card"><form action="/analytics/login" method="post"><input type="hidden" name="csrf" value="${token}"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256"><button type="submit">Open dashboard</button></form>${message ? `<p role="alert">${message}</p>` : ""}</section>`);
 const dashboard = shell(`<h1>Plugin analytics</h1><p class="muted">Recorded NightSky tool activity. Counts are calls, not people or installs. Data begins when collection is enabled.</p><div id="status" class="card" role="status">Loading summary…</div><div id="metrics" class="grid"></div><section class="card"><h2>Tools</h2><table><thead><tr><th>Tool</th><th>Recorded calls</th></tr></thead><tbody id="tools"></tbody></table></section><script>
   const status=document.getElementById('status'), metrics=document.getElementById('metrics'), tools=document.getElementById('tools');
   fetch('/analytics/data',{credentials:'same-origin',cache:'no-store'}).then(async response=>{if(response.status===401){location.href='/analytics/';return}if(!response.ok)throw Error('unavailable');return response.json()}).then(data=>{if(!data)return;status.textContent='Tracking since '+data.trackingSince+' · Updated '+data.updatedAt+' · Recorded totals are best effort and may lag after a restart.';for(const [label,value] of [['Tool calls',data.toolCalls],['Completed plan calls',data.plans],['Handler errors',data.errors]]){const card=document.createElement('div');card.className='card';const title=document.createElement('span');title.textContent=label;const number=document.createElement('strong');number.className='metric';number.textContent=String(value);card.append(title,number);metrics.append(card)}for(const [name,count] of Object.entries(data.tools||{})){const row=document.createElement('tr');for(const text of [name,String(count)]){const cell=document.createElement('td');cell.textContent=text;row.append(cell)}tools.append(row)}}).catch(()=>{status.textContent='Analytics data is unavailable right now. The plugin remains available.'});
@@ -73,24 +84,20 @@ export default async function analytics(request: Request): Promise<Response> {
   const path = url.pathname;
   const now = Date.now();
   if (path === "/analytics/login" && request.method === "POST") {
-    const originOk = safeOrigin(request);
-    const typeOk = request.headers.get("content-type")?.split(";")[0] === "application/x-www-form-urlencoded";
-    const sizeOk = Number(request.headers.get("content-length") || 0) <= 1024;
-    if (!originOk || !typeOk || !sizeOk) {
-      console.warn("analytics_login_rejected", { originOk, typeOk, sizeOk });
-      return reply(`Forbidden: ${!originOk ? "origin" : !typeOk ? "encoding" : "size"}.`, 403);
-    }
+    if (request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded" || Number(request.headers.get("content-length") || 0) > 1024) return reply("Forbidden.", 403);
     let candidate = "";
+    let submittedCsrf = "";
     try {
       const form = new URLSearchParams(await readBounded(request, 1024));
-      if (form.getAll("password").length !== 1) return reply("Invalid request.", 400);
+      if (form.getAll("password").length !== 1 || form.getAll("csrf").length !== 1 || !hasCsrf(request, form.get("csrf") ?? "", value.sessionKey, now)) return reply("Forbidden.", 403);
       candidate = form.get("password") ?? "";
+      submittedCsrf = form.get("csrf") ?? "";
     } catch { return reply("Invalid request.", 400); }
-    if (candidate.length > 256 || !equal(candidate, value.password)) return reply(login("Incorrect password."), 401);
+    if (candidate.length > 256 || !equal(candidate, value.password)) return reply(login(submittedCsrf, "Incorrect password."), 401);
     return reply("", 303, { Location: "/analytics/", "Set-Cookie": sessionCookie(value.sessionKey, now) });
   }
   if (path === "/analytics/logout" && request.method === "POST") {
-    if (!safeOrigin(request)) return reply("Forbidden.", 403);
+    if (!hasSession(request, value.sessionKey, now)) return reply("Forbidden.", 403);
     return reply("", 303, { Location: "/analytics/", "Set-Cookie": `${COOKIE}=; Path=/analytics; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
   }
   if (path === "/analytics/data" && request.method === "GET") {
@@ -104,7 +111,11 @@ export default async function analytics(request: Request): Promise<Response> {
       return reply(JSON.stringify({trackingSince:parsed.trackingSince,updatedAt:parsed.updatedAt,toolCalls:parsed.toolCalls,plans:parsed.plans,errors:parsed.errors,tools:parsed.tools}), 200, {}, "application/json; charset=utf-8");
     } catch { return reply('{"error":"unavailable"}', 503, {}, "application/json; charset=utf-8"); }
   }
-  if ((path === "/analytics" || path === "/analytics/") && request.method === "GET") return reply(hasSession(request, value.sessionKey, now) ? dashboard : login());
+  if ((path === "/analytics" || path === "/analytics/") && request.method === "GET") {
+    if (hasSession(request, value.sessionKey, now)) return reply(dashboard);
+    const token = csrfToken(value.sessionKey, now);
+    return reply(login(token), 200, { "Set-Cookie": csrfCookie(token) });
+  }
   return reply("Not found.", 404, {}, "text/plain; charset=utf-8");
 }
 async function readBounded(source: Request | Response, maximum: number) {
