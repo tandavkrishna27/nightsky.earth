@@ -93,6 +93,13 @@ test("missing configuration and malformed upstream fail closed", async () => {
     const cookie = login.headers.get("set-cookie")?.split(";")[0];
     assert.ok(cookie);
     assert.equal((await analytics(new Request(base+"/analytics/data",{headers:{Cookie:cookie.slice(0,-1)+"X"}}))).status,401);
+    globalThis.fetch = async () => new Response(JSON.stringify({error:"unauthorized"}),{status:401});
+    const rejected = await analytics(new Request(base+"/analytics/data",{headers:{Cookie:cookie}}));
+    assert.equal(rejected.status,503);
+    assert.equal((await rejected.json()).reason,"server-auth");
+    globalThis.fetch = async () => new Response(JSON.stringify({error:"unavailable"}),{status:503});
+    const unavailable = await analytics(new Request(base+"/analytics/data",{headers:{Cookie:cookie}}));
+    assert.equal((await unavailable.json()).reason,"server-unavailable");
     globalThis.fetch = async () => new Response(JSON.stringify({toolCalls:4,plans:2,errors:0,tools:{},trackingSince:"bad",updatedAt:"bad"}),{status:200});
     assert.equal((await analytics(new Request(base+"/analytics/data",{headers:{Cookie:cookie}}))).status,503);
     globalThis.fetch = async () => new Response("x".repeat(70_000),{status:200});
