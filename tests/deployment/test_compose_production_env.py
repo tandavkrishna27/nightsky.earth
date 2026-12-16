@@ -17,6 +17,7 @@ BASE = '\n'.join([
 ])
 KEY = '12345678901234567890123456789012'
 OPENWEATHER_KEY = 'SyntheticNotARealCredentialValue'
+ANALYTICS_TOKEN = 'A' * 43
 
 
 class ComposeProductionEnvTests(unittest.TestCase):
@@ -103,6 +104,23 @@ class ComposeProductionEnvTests(unittest.TestCase):
     def test_refuses_invalid_key(self):
         with self.assertRaises(ValueError):
             MODULE.compose(BASE, 'key with spaces')
+
+    def test_analytics_is_opt_in_and_keeps_existing_provider_profile(self):
+        ordinary = MODULE.compose(BASE, KEY, OPENWEATHER_KEY, True, True)
+        self.assertNotIn('NIGHTSKY_ANALYTICS_', ordinary)
+        enabled = MODULE.compose(BASE, KEY, OPENWEATHER_KEY, True, True, ANALYTICS_TOKEN, True)
+        self.assertIn('NIGHTSKY_ANALYTICS_STATE_PATH=/state/analytics-aggregate.json', enabled)
+        self.assertIn('NIGHTSKY_ANALYTICS_READ_TOKEN=' + ANALYTICS_TOKEN, enabled)
+        self.assertEqual(enabled.count('NIGHTSKY_ANALYTICS_STATE_PATH='), 1)
+        self.assertIn('NIGHTSKY_PUBLICUNIVERSE_SCOPE=starter-only', enabled)
+
+    def test_analytics_rejects_unpaired_invalid_or_base_settings(self):
+        for token in ('', 'short', 'key with spaces'):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                MODULE.compose(BASE, KEY, '', False, False, token, True)
+        for setting in ('NIGHTSKY_ANALYTICS_STATE_PATH=/state/analytics-aggregate.json', 'NIGHTSKY_ANALYTICS_READ_TOKEN=' + ANALYTICS_TOKEN):
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                MODULE.compose(BASE + '\n' + setting, KEY)
 
 
 if __name__ == '__main__':

@@ -24,6 +24,7 @@ import { createConfiguredApiHistoryProvider } from "./providers/climate/apiHisto
 import { hostedMethodAdmissionSchema } from "../shared/nightsky/climate";
 import { createApiServices } from "./places/api/configuration";
 import { createPersistentQuota, type PersistentQuota } from "./providers/quotaState";
+import { UsageCollector, mountUsageRoute } from "./analytics/usage";
 import { createConfiguredWeatherCollection, parseWeatherConfiguration, PROVIDER_QUOTA_POLICIES } from "./providers/weather/configuration";
 const runtimeCleanup = new WeakMap<express.Express, () => Promise<void>>();
 /** Call after closing the listener when embedding the configured app. */
@@ -32,6 +33,8 @@ export interface PluginAppDependencies extends McpRouteDependencies {
     trustedProxyAddresses?: string;
     health?: HealthDependencies;
     log?: (line: string) => void;
+    usageCollector?: UsageCollector;
+    usageReadToken?: string;
 }
 export function pluginRegionalConfiguration(environment: { NIGHTSKY_OSM_REGIONAL_MANIFEST?: string; NIGHTSKY_OSM_REGIONAL_SHA256?: string; NIGHTSKY_OSM_CANDIDATE_INDEX?: string }): { path: string; expectedSha256: string } | undefined {
     const path = environment.NIGHTSKY_OSM_REGIONAL_MANIFEST;
@@ -56,7 +59,11 @@ export function createNightSkyPluginApp(dependencies: PluginAppDependencies = {}
     app.use(requestLogging(dependencies.log ?? (line => console.log(line))));
     app.use(express.json({ limit: "32kb" }));
     mountHealthRoute(app, dependencies.health);
-    mountMcpRoute(app, { ...dependencies, onMcpDiagnostic: dependencies.onMcpDiagnostic ?? (event => (dependencies.log ?? console.log)(JSON.stringify({event:'mcp.request',...event}))) });
+    mountMcpRoute(app, { ...dependencies, onMcpDiagnostic: event => {
+      dependencies.usageCollector?.record(event);
+      return (dependencies.onMcpDiagnostic ?? (item => (dependencies.log ?? console.log)(JSON.stringify({event:'mcp.request',...item}))))(event);
+    } });
+    mountUsageRoute(app, dependencies.usageCollector, dependencies.usageReadToken);
     app.use((_req, res) => res.status(404).json({ message: "Not found." }));
     const errors: ErrorRequestHandler = (error, _req, res, _next) => {
         const requested = error?.status ?? error?.statusCode;
@@ -122,9 +129,10 @@ export async function createConfiguredNightSkyPluginApp(overrides: Pick<PluginAp
     let publicUniverseQuota: PersistentQuota | undefined;
     let skyProviders:OptionalSkyProviders|undefined;
     let quota: PersistentQuota | undefined;
+    const usageCollector = process.env.NIGHTSKY_ANALYTICS_STATE_PATH ? await UsageCollector.open(process.env.NIGHTSKY_ANALYTICS_STATE_PATH) : undefined;
     const cleanup=async()=>{
       // Drain the provider before releasing its durable reservation ownership. Every other resource still closes on failure.
-      const results=await Promise.allSettled([lightPollution?.close(),browserLightPollution?.close(),(async()=>{try{await skyProviders?.publicUniverse?.close();}finally{await publicUniverseQuota?.close();}})(),quota?.close(),skyQuota?.close()]);
+      const results=await Promise.allSettled([lightPollution?.close(),browserLightPollution?.close(),(async()=>{try{await skyProviders?.publicUniverse?.close();}finally{await publicUniverseQuota?.close();}})(),quota?.close(),skyQuota?.close(),usageCollector?.close()]);
       const failed=results.find((result):result is PromiseRejectedResult=>result.status==='rejected');if(failed)throw failed.reason;
     };
     try {
@@ -155,7 +163,7 @@ export async function createConfiguredNightSkyPluginApp(overrides: Pick<PluginAp
             fetcher: overrides.fetcher,
             quota: quota ?? { reserve: async () => ({allowed:false,reason:"quota-state-unavailable"}) },
         });
-        return finish(createNightSkyPluginApp({ ...services, resultCardPrototype, climateProvider, skyProviders, lightPollutionProviders, weatherCollection, allowedHosts: allowedHosts?.length ? allowedHosts : undefined, toolMode, trustedProxyAddresses: process.env.NIGHTSKY_MCP_TRUSTED_PROXIES, ...overrides }));
+        return finish(createNightSkyPluginApp({ ...services, resultCardPrototype, climateProvider, skyProviders, lightPollutionProviders, weatherCollection, allowedHosts: allowedHosts?.length ? allowedHosts : undefined, toolMode, trustedProxyAddresses: process.env.NIGHTSKY_MCP_TRUSTED_PROXIES, usageCollector, usageReadToken: process.env.NIGHTSKY_ANALYTICS_READ_TOKEN, ...overrides }));
     }
     const global = pluginGlobalConfiguration({NIGHTSKY_GLOBAL_CATALOGUE_MANIFEST:process.env.NIGHTSKY_GLOBAL_CATALOGUE_MANIFEST,NIGHTSKY_GLOBAL_CATALOGUE_SHA256:process.env.NIGHTSKY_GLOBAL_CATALOGUE_SHA256,NIGHTSKY_OSM_REGIONAL_MANIFEST:process.env.NIGHTSKY_OSM_REGIONAL_MANIFEST,NIGHTSKY_OSM_REGIONAL_SHA256:process.env.NIGHTSKY_OSM_REGIONAL_SHA256,NIGHTSKY_OSM_CANDIDATE_INDEX:process.env.NIGHTSKY_OSM_CANDIDATE_INDEX});
     const regional = pluginRegionalConfiguration({ NIGHTSKY_OSM_REGIONAL_MANIFEST: process.env.NIGHTSKY_OSM_REGIONAL_MANIFEST, NIGHTSKY_OSM_REGIONAL_SHA256: process.env.NIGHTSKY_OSM_REGIONAL_SHA256, NIGHTSKY_OSM_CANDIDATE_INDEX: process.env.NIGHTSKY_OSM_CANDIDATE_INDEX });
@@ -165,7 +173,7 @@ export async function createConfiguredNightSkyPluginApp(overrides: Pick<PluginAp
     const placeIndex = files ? await loadGeoNamesPlaceIndex() : undefined;
     if(files && !placeIndex) throw Error("Global catalogue requires the local GeoNames place index.");
     const catalogue = files && placeIndex ? createGlobalCatalogue(files,{cities:placeIndex}) : undefined;
-    return finish(createNightSkyPluginApp({ resultCardPrototype, skyProviders, lightPollutionProviders, weatherCollection, catalogue, regionIndex:catalogue?.regions, placeIndex, allowedHosts: allowedHosts?.length ? allowedHosts : undefined, toolMode, candidateProvider, trustedProxyAddresses: process.env.NIGHTSKY_MCP_TRUSTED_PROXIES, ...overrides }));
+    return finish(createNightSkyPluginApp({ resultCardPrototype, skyProviders, lightPollutionProviders, weatherCollection, catalogue, regionIndex:catalogue?.regions, placeIndex, allowedHosts: allowedHosts?.length ? allowedHosts : undefined, toolMode, candidateProvider, trustedProxyAddresses: process.env.NIGHTSKY_MCP_TRUSTED_PROXIES, usageCollector, usageReadToken: process.env.NIGHTSKY_ANALYTICS_READ_TOKEN, ...overrides }));
     } catch (error) { try{await cleanup();}finally{throw error;} }
 }
 export async function startNightSkyPlugin(options: { gracefulSignals?: boolean; shutdownTimeoutMs?: number } = {}) {

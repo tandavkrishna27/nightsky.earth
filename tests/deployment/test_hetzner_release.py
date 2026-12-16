@@ -54,6 +54,15 @@ class ReleaseTests(unittest.TestCase):
         for data in (base+selection+ledger,base+selection+scoped,base+selection+scoped.replace('starter-only','all')+ledger):
             with self.assertRaises(ValueError): configure.validate(data.encode())
 
+    def test_analytics_requires_exact_state_path_and_independent_machine_token(self):
+        configure=module('nightsky-configure')
+        base='\n'.join(f'{name}={value}' for name,value in configure.FIXED.items())+'\n'
+        path='NIGHTSKY_ANALYTICS_STATE_PATH=/state/analytics-aggregate.json\n'
+        token='NIGHTSKY_ANALYTICS_READ_TOKEN='+'A'*43+'\n'
+        self.assertIn('NIGHTSKY_ANALYTICS_READ_TOKEN', configure.validate((base+path+token).encode()))
+        for data in (base+path,base+token,base+path.replace('/state/analytics-aggregate.json','/tmp/analytics.json')+token,base+path+'NIGHTSKY_ANALYTICS_READ_TOKEN=short\n'):
+            with self.subTest(data=data), self.assertRaises(ValueError): configure.validate(data.encode())
+
     def test_configure_rejects_wrong_hash_before_write(self):
         configure=module('nightsky-configure')
         with patch.object(configure.sys,'argv',['nightsky-configure','production','sha256:'+'a'*64]), patch.object(configure.os,'geteuid',return_value=0,create=True), patch.object(configure.sys,'stdin',SimpleNamespace(buffer=io.BytesIO(b'not matching'))), patch.object(configure,'install') as install:
@@ -127,7 +136,7 @@ class ReleaseTests(unittest.TestCase):
     def test_protected_workflow_streams_config_only_for_production(self):
         workflow=(ROOT/'.github/workflows/nightsky-deploy.yml').read_text()
         section=workflow.split('- name: Install reviewed production configuration',1)[1].split('- name: Promote verified digest',1)[0]
-        for required in ("if: inputs.environment == 'production'",'secrets.NIGHTSKY_PRODUCTION_ENV','secrets.NIGHTSKY_WEATHERAPI_KEY','secrets.NIGHTSKY_OPENWEATHER_KEY','vars.NIGHTSKY_OPENWEATHER_ADMIT','vars.NIGHTSKY_PUBLICUNIVERSE_ADMIT','compose-production-env.py',"printf '%s' \"$PRODUCTION_CONFIG\" | ssh -T",'nightsky-configure production $digest','StrictHostKeyChecking=yes'):
+        for required in ("if: inputs.environment == 'production'",'secrets.NIGHTSKY_PRODUCTION_ENV','secrets.NIGHTSKY_WEATHERAPI_KEY','secrets.NIGHTSKY_OPENWEATHER_KEY','vars.NIGHTSKY_OPENWEATHER_ADMIT','vars.NIGHTSKY_PUBLICUNIVERSE_ADMIT','vars.NIGHTSKY_ANALYTICS_ADMIT','secrets.NIGHTSKY_ANALYTICS_READ_TOKEN','compose-production-env.py',"printf '%s' \"$PRODUCTION_CONFIG\" | ssh -T",'nightsky-configure production $digest','StrictHostKeyChecking=yes'):
             self.assertIn(required,section)
         self.assertNotIn('set -x',section)
         self.assertNotIn('echo "$PRODUCTION_CONFIG"',section)

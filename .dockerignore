@@ -16,6 +16,7 @@
 !ops/hetzner/
 !ops/hetzner/runtime-guard.mjs
 !ops/hetzner/probe.mjs
+!ops/hetzner/initialize-analytics-state.mjs
 !data/
 !data/events/
 !data/events/*.json
